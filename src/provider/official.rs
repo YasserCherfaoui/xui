@@ -1,4 +1,4 @@
-use crate::provider::{Author, BoxFuture, FeedPage, Post, XProvider};
+use crate::provider::{Author, BoxFuture, FeedPage, MediaAttachment, MediaKind, Post, XProvider};
 use crate::secrets::Credentials;
 use anyhow::{anyhow, Context, Result};
 use reqwest::{Client, Response, StatusCode};
@@ -57,6 +57,9 @@ impl OfficialXApiProvider {
             StatusCode::FORBIDDEN => Err(anyhow!(
                 "Access forbidden (HTTP 403): Ensure your X API app has the required OAuth 2.0 scopes. {body}"
             )),
+            StatusCode::PAYMENT_REQUIRED => Err(anyhow!(
+                "X API credits depleted (HTTP 402): Add credits or upgrade your plan at https://console.x.com."
+            )),
             StatusCode::TOO_MANY_REQUESTS => {
                 let hint = if let Some(sec) = retry_after {
                     format!(" Retry after {sec}s.")
@@ -103,6 +106,7 @@ impl OfficialXApiProvider {
             reply_count: 0,
             liked: false,
             reposted: false,
+            media: Vec::new(),
         })
     }
 }
@@ -128,10 +132,15 @@ impl XProvider for OfficialXApiProvider {
                     ("max_results", max_results.to_string()),
                     (
                         "tweet.fields",
-                        "created_at,public_metrics,author_id".to_string(),
+                        "created_at,public_metrics,author_id,attachments".to_string(),
                     ),
-                    ("expansions", "author_id".to_string()),
+                    ("expansions", "author_id,attachments.media_keys".to_string()),
                     ("user.fields", "name,username".to_string()),
+                    (
+                        "media.fields",
+                        "type,url,preview_image_url,alt_text,variants,width,height,duration_ms"
+                            .to_string(),
+                    ),
                 ]);
 
             if let Some(token) = pagination_token {
@@ -148,13 +157,27 @@ impl XProvider for OfficialXApiProvider {
                 .await
                 .context("Failed to parse X API timeline response")?;
 
-            let users_by_id: HashMap<String, ApiUser> = parsed
-                .includes
-                .and_then(|inc| inc.users)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|u| (u.id.clone(), u))
-                .collect();
+            let includes = parsed.includes;
+            let users_by_id: HashMap<String, ApiUser> = includes
+                .as_ref()
+                .and_then(|inc| inc.users.as_ref())
+                .map(|users| {
+                    users
+                        .iter()
+                        .map(|u| (u.id.clone(), u.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let media_by_key: HashMap<String, ApiMedia> = includes
+                .as_ref()
+                .and_then(|inc| inc.media.as_ref())
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|m| (m.media_key.clone(), m.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
 
             let posts = parsed
                 .data
@@ -178,6 +201,13 @@ impl XProvider for OfficialXApiProvider {
                                 author_id
                             },
                         });
+                    let media = t
+                        .attachments
+                        .and_then(|a| a.media_keys)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|key| media_by_key.get(&key).map(api_media_to_domain))
+                        .collect();
                     let metrics = t.public_metrics.unwrap_or_default();
                     Post {
                         id: t.id,
@@ -189,6 +219,7 @@ impl XProvider for OfficialXApiProvider {
                         reply_count: metrics.reply_count,
                         liked: false,
                         reposted: false,
+                        media,
                     }
                 })
                 .collect();
@@ -265,6 +296,36 @@ impl XProvider for OfficialXApiProvider {
     }
 }
 
+fn api_media_to_domain(m: &ApiMedia) -> MediaAttachment {
+    let kind = match m.media_type.as_deref() {
+        Some("photo") => MediaKind::Photo,
+        Some("video") => MediaKind::Video,
+        Some("animated_gif") => MediaKind::AnimatedGif,
+        _ => MediaKind::Unknown,
+    };
+
+    let best_variant_url = m
+        .variants
+        .as_ref()
+        .and_then(|vars| {
+            vars.iter()
+                .filter(|v| v.content_type.as_deref() == Some("video/mp4"))
+                .max_by_key(|v| v.bit_rate.unwrap_or(0))
+                .and_then(|v| v.url.clone())
+        });
+
+    MediaAttachment {
+        media_key: m.media_key.clone(),
+        kind,
+        url: m.url.clone().or(best_variant_url),
+        preview_image_url: m.preview_image_url.clone(),
+        alt_text: m.alt_text.clone(),
+        width: m.width,
+        height: m.height,
+        duration_ms: m.duration_ms,
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct TimelineResponse {
     data: Option<Vec<ApiTweet>>,
@@ -275,13 +336,35 @@ struct TimelineResponse {
 #[derive(Debug, Deserialize)]
 struct ApiIncludes {
     users: Option<Vec<ApiUser>>,
+    media: Option<Vec<ApiMedia>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ApiUser {
     id: String,
     name: String,
     username: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ApiMedia {
+    media_key: String,
+    #[serde(rename = "type")]
+    media_type: Option<String>,
+    url: Option<String>,
+    preview_image_url: Option<String>,
+    alt_text: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration_ms: Option<u64>,
+    variants: Option<Vec<ApiMediaVariant>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ApiMediaVariant {
+    bit_rate: Option<u64>,
+    content_type: Option<String>,
+    url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,6 +374,12 @@ struct ApiTweet {
     author_id: Option<String>,
     created_at: Option<String>,
     public_metrics: Option<ApiPublicMetrics>,
+    attachments: Option<ApiAttachments>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ApiAttachments {
+    media_keys: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -317,4 +406,45 @@ struct CreateTweetResponse {
 struct CreatedTweetData {
     id: String,
     text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selects_highest_bitrate_mp4_variant_for_video() {
+        let raw = ApiMedia {
+            media_key: "7_999".to_string(),
+            media_type: Some("video".to_string()),
+            url: None,
+            preview_image_url: Some("https://pbs.twimg.com/thumb.jpg".to_string()),
+            alt_text: Some("Demo clip".to_string()),
+            width: Some(1920),
+            height: Some(1080),
+            duration_ms: Some(12_500),
+            variants: Some(vec![
+                ApiMediaVariant {
+                    bit_rate: None,
+                    content_type: Some("application/x-mpegURL".to_string()),
+                    url: Some("https://video.twimg.com/stream.m3u8".to_string()),
+                },
+                ApiMediaVariant {
+                    bit_rate: Some(256_000),
+                    content_type: Some("video/mp4".to_string()),
+                    url: Some("https://video.twimg.com/low.mp4".to_string()),
+                },
+                ApiMediaVariant {
+                    bit_rate: Some(2_176_000),
+                    content_type: Some("video/mp4".to_string()),
+                    url: Some("https://video.twimg.com/hd.mp4".to_string()),
+                },
+            ]),
+        };
+
+        let media = api_media_to_domain(&raw);
+        assert_eq!(media.kind, MediaKind::Video);
+        assert_eq!(media.url.as_deref(), Some("https://video.twimg.com/hd.mp4"));
+        assert_eq!(media.duration_ms, Some(12_500));
+    }
 }

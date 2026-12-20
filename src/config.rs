@@ -11,6 +11,8 @@ pub struct Config {
     pub active_profile: String,
     #[serde(default = "default_feed_limit")]
     pub default_limit: usize,
+    #[serde(default = "default_bidi")]
+    pub bidi: bool,
 }
 
 fn default_profile() -> String {
@@ -21,11 +23,16 @@ fn default_feed_limit() -> usize {
     20
 }
 
+fn default_bidi() -> bool {
+    true
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             active_profile: default_profile(),
             default_limit: default_feed_limit(),
+            bidi: default_bidi(),
         }
     }
 }
@@ -96,6 +103,7 @@ mod tests {
         let original = Config {
             active_profile: "work".to_string(),
             default_limit: 42,
+            bidi: false,
         };
         original.save_to(&path).expect("save config");
 

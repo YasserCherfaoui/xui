@@ -15,6 +15,40 @@ pub struct Author {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Photo,
+    Video,
+    AnimatedGif,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MediaAttachment {
+    pub media_key: String,
+    pub kind: MediaKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_image_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+impl MediaAttachment {
+    /// Returns the best directly viewable URL (video MP4 / photo URL / preview thumbnail).
+    pub fn best_url(&self) -> Option<&str> {
+        self.url.as_deref().or(self.preview_image_url.as_deref())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Post {
     pub id: String,
     pub text: String,
@@ -31,6 +65,8 @@ pub struct Post {
     pub liked: bool,
     #[serde(default)]
     pub reposted: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<MediaAttachment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -104,6 +140,18 @@ pub mod mock {
                     reply_count: 1,
                     liked: false,
                     reposted: false,
+                    media: vec![
+                        MediaAttachment {
+                            media_key: "3_1001".to_string(),
+                            kind: MediaKind::Photo,
+                            url: Some("https://pbs.twimg.com/media/example.jpg".to_string()),
+                            preview_image_url: None,
+                            alt_text: Some("Terminal screenshot".to_string()),
+                            width: Some(1280),
+                            height: Some(720),
+                            duration_ms: None,
+                        },
+                    ],
                 },
                 Post {
                     id: "1002".to_string(),
@@ -119,6 +167,7 @@ pub mod mock {
                     reply_count: 4,
                     liked: false,
                     reposted: false,
+                    media: Vec::new(),
                 },
             ];
             let provider = Self::default();
@@ -162,6 +211,7 @@ pub mod mock {
                     reply_count: 0,
                     liked: false,
                     reposted: false,
+                    media: Vec::new(),
                 })
             })
         }
@@ -188,6 +238,7 @@ pub mod mock {
                     reply_count: 0,
                     liked: false,
                     reposted: false,
+                    media: Vec::new(),
                 })
             })
         }
@@ -238,6 +289,7 @@ pub mod mock {
                     reply_count: 0,
                     liked: false,
                     reposted: false,
+                    media: Vec::new(),
                 })
             })
         }

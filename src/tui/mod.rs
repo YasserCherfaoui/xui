@@ -14,14 +14,19 @@ use ratatui::Terminal;
 use std::io;
 use std::time::Duration;
 
-pub async fn run(provider: &dyn XProvider, profile: String, default_limit: usize) -> Result<()> {
+pub async fn run(
+    provider: &dyn XProvider,
+    profile: String,
+    default_limit: usize,
+    enable_bidi: bool,
+) -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    let mut app = App::new(profile);
+    let mut app = App::with_options(profile, enable_bidi);
     let run_result = run_loop(&mut terminal, &mut app, provider, default_limit).await;
 
     disable_raw_mode()?;
@@ -50,6 +55,10 @@ async fn run_loop(
                     AppAction::Quit => break,
                     AppAction::RefreshFeed => {
                         refresh_feed(terminal, app, provider, default_limit).await;
+                    }
+                    AppAction::Open { url } => {
+                        crate::oauth::open_browser(&url);
+                        app.set_status(format!("Opened {url}"));
                     }
                     AppAction::Like { post_id } => {
                         app.loading = true;

@@ -33,6 +33,7 @@ xui
 | Key | Action |
 | --- | --- |
 | `j` / `k` / `↑` / `↓` | Navigate home feed |
+| `o` | Open selected post's first photo/video URL (or post URL) |
 | `l` | Like selected post |
 | `t` | Repost selected post |
 | `r` | Reply popup |

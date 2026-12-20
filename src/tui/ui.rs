@@ -1,3 +1,6 @@
+use crate::text::{
+    format_display_text, media_item_label, media_summary_badge, truncate_to_display_width,
+};
 use crate::tui::app::{App, PopupMode};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -79,17 +82,22 @@ fn render_feed_list(frame: &mut Frame, app: &App, area: Rect) {
         app.posts
             .iter()
             .map(|p| {
-                let snippet: String = p.text.replace('\n', " ").chars().take(72).collect();
-                let line = Line::from(vec![
-                    Span::styled(
-                        format!("@{} ", p.author.username),
-                        Style::default()
-                            .fg(Color::Cyan)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(snippet),
-                ]);
-                ListItem::new(line)
+                let display_text = format_display_text(&p.text, app.enable_bidi);
+                let snippet = truncate_to_display_width(&display_text, 64);
+                let mut spans = vec![Span::styled(
+                    format!("@{} ", p.author.username),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                )];
+                if let Some(badge) = media_summary_badge(&p.media) {
+                    spans.push(Span::styled(
+                        format!("{badge} "),
+                        Style::default().fg(Color::Magenta),
+                    ));
+                }
+                spans.push(Span::raw(snippet));
+                ListItem::new(Line::from(spans))
             })
             .collect()
     };
@@ -119,10 +127,11 @@ fn render_detail_pane(frame: &mut Frame, app: &App, area: Rect) {
         let liked_mark = if post.liked { "♥" } else { "♡" };
         let repost_mark = if post.reposted { "↻*" } else { "↻" };
         let timestamp = post.created_at.as_deref().unwrap_or("unknown time");
-        vec![
+        let author_name = format_display_text(&post.author.name, app.enable_bidi);
+        let mut lines = vec![
             Line::from(vec![
                 Span::styled(
-                    &post.author.name,
+                    author_name,
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(format!("  @{}", post.author.username)),
@@ -132,16 +141,48 @@ fn render_detail_pane(frame: &mut Frame, app: &App, area: Rect) {
                 Style::default().fg(Color::DarkGray),
             )),
             Line::from(""),
-            Line::from(post.text.as_str()),
-            Line::from(""),
-            Line::from(vec![Span::styled(
-                format!(
-                    "{liked_mark} {}   {repost_mark} {}   ↩ {}",
-                    post.like_count, post.repost_count, post.reply_count
-                ),
-                Style::default().fg(Color::Yellow),
-            )]),
-        ]
+        ];
+        for body_line in format_display_text(&post.text, app.enable_bidi).lines() {
+            lines.push(Line::from(body_line.to_string()));
+        }
+        if !post.media.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "Media (press o to open):",
+                Style::default()
+                    .fg(Color::Magenta)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            for m in &post.media {
+                lines.push(Line::from(Span::styled(
+                    format!("  {}", media_item_label(m)),
+                    Style::default().fg(Color::Magenta),
+                )));
+                if let Some(alt) = &m.alt_text {
+                    if !alt.trim().is_empty() {
+                        lines.push(Line::from(Span::styled(
+                            format!("    alt: {}", format_display_text(alt, app.enable_bidi)),
+                            Style::default().fg(Color::DarkGray),
+                        )));
+                    }
+                }
+                if let Some(url) = m.best_url() {
+                    lines.push(Line::from(Span::styled(
+                        format!("    {url}"),
+                        Style::default().fg(Color::Blue),
+                    )));
+                }
+            }
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![Span::styled(
+            format!(
+                "{liked_mark} {}   {repost_mark} {}   ↩ {}",
+                post.like_count, post.repost_count, post.reply_count
+            ),
+            Style::default().fg(Color::Yellow),
+        )]));
+        lines
     } else {
         vec![Line::from("Select a post to preview details.")]
     };
@@ -154,7 +195,7 @@ fn render_detail_pane(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_help_bar(frame: &mut Frame, area: Rect) {
     let help = Paragraph::new(
-        "j/k/↑/↓: navigate  •  l: like  •  t: repost  •  r: reply  •  q: quote  •  n: new post  •  R: refresh  •  ?: help  •  Esc: cancel/quit",
+        "j/k/↑/↓: nav  •  o: open media/post  •  l: like  •  t: repost  •  r: reply  •  q: quote  •  n: new  •  R: refresh  •  ?: help  •  Esc: cancel/quit",
     )
     .style(Style::default().fg(Color::Cyan))
     .block(Block::default().title(" Keybindings ").borders(Borders::ALL));

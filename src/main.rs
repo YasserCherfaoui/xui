@@ -3,6 +3,7 @@ mod config;
 mod oauth;
 mod provider;
 mod secrets;
+mod text;
 mod tui;
 
 use anyhow::Result;
@@ -53,7 +54,7 @@ async fn main() -> Result<()> {
     match cli.command {
         None => {
             let provider = build_provider(&cfg.active_profile).await?;
-            tui::run(&provider, cfg.active_profile, cfg.default_limit).await
+            tui::run(&provider, cfg.active_profile, cfg.default_limit, cfg.bidi).await
         }
         Some(Commands::Auth { action }) => cli::auth::handle_auth(&cfg.active_profile, action).await,
         Some(Commands::Completions { shell }) => {
@@ -62,7 +63,13 @@ async fn main() -> Result<()> {
         }
         Some(Commands::Feed { limit, json }) => {
             let provider = build_provider(&cfg.active_profile).await?;
-            cli::feed::handle_feed(&provider, limit.unwrap_or(cfg.default_limit), json).await
+            cli::feed::handle_feed(
+                &provider,
+                limit.unwrap_or(cfg.default_limit),
+                json,
+                cfg.bidi,
+            )
+            .await
         }
         Some(Commands::Post { text }) => {
             let provider = build_provider(&cfg.active_profile).await?;

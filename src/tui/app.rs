@@ -14,6 +14,7 @@ pub enum AppAction {
     RefreshFeed,
     Like { post_id: String },
     Repost { post_id: String },
+    Open { url: String },
     CreatePost { text: String },
     Reply { post_id: String, text: String },
     Quote { post_id: String, text: String },
@@ -23,6 +24,7 @@ pub enum AppAction {
 #[derive(Debug)]
 pub struct App {
     pub profile: String,
+    pub enable_bidi: bool,
     pub posts: Vec<Post>,
     pub selected: usize,
     pub popup: Option<PopupMode>,
@@ -35,9 +37,15 @@ pub struct App {
 }
 
 impl App {
+    #[cfg(test)]
     pub fn new(profile: String) -> Self {
+        Self::with_options(profile, true)
+    }
+
+    pub fn with_options(profile: String, enable_bidi: bool) -> Self {
         Self {
             profile,
+            enable_bidi,
             posts: Vec::new(),
             selected: 0,
             popup: None,
@@ -124,6 +132,21 @@ impl App {
                     AppAction::Repost {
                         post_id: post.id.clone(),
                     }
+                } else {
+                    self.set_status("No post selected.");
+                    AppAction::None
+                }
+            }
+            KeyCode::Char('o') => {
+                if let Some(post) = self.selected_post() {
+                    let url = post
+                        .media
+                        .iter()
+                        .find_map(|m| m.best_url().map(str::to_string))
+                        .unwrap_or_else(|| {
+                            format!("https://x.com/{}/status/{}", post.author.username, post.id)
+                        });
+                    AppAction::Open { url }
                 } else {
                     self.set_status("No post selected.");
                     AppAction::None
@@ -231,6 +254,7 @@ mod tests {
                 reply_count: 0,
                 liked: false,
                 reposted: false,
+                media: Vec::new(),
             },
             Post {
                 id: "2".to_string(),
@@ -246,6 +270,7 @@ mod tests {
                 reply_count: 1,
                 liked: false,
                 reposted: false,
+                media: Vec::new(),
             },
         ]
     }
@@ -290,6 +315,12 @@ mod tests {
         assert_eq!(
             app.handle_key_event(key(KeyCode::Char('R'))),
             AppAction::RefreshFeed
+        );
+        assert_eq!(
+            app.handle_key_event(key(KeyCode::Char('o'))),
+            AppAction::Open {
+                url: "https://x.com/alice/status/1".to_string()
+            }
         );
     }
 
