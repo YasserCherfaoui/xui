@@ -1,6 +1,6 @@
 [package]
 name = "xui"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Fast, low-footprint hybrid CLI + TUI terminal client for X (Twitter)"
 license = "MIT"
