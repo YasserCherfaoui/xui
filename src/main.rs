@@ -54,7 +54,14 @@ async fn main() -> Result<()> {
     match cli.command {
         None => {
             let provider = build_provider(&cfg.active_profile).await?;
-            tui::run(&provider, cfg.active_profile, cfg.default_limit, cfg.bidi).await
+            tui::run(
+                &provider,
+                cfg.active_profile,
+                cfg.default_limit,
+                cfg.bidi,
+                cfg.inline_images,
+            )
+            .await
         }
         Some(Commands::Auth { action }) => cli::auth::handle_auth(&cfg.active_profile, action).await,
         Some(Commands::Completions { shell }) => {

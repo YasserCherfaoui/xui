@@ -2,13 +2,15 @@ use crate::text::{
     format_display_text, media_item_label, media_summary_badge, truncate_to_display_width,
 };
 use crate::tui::app::{App, PopupMode};
+use crate::tui::media::MediaCache;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
+use ratatui_image::StatefulImage;
 
-pub fn draw(frame: &mut Frame, app: &App) {
+pub fn draw(frame: &mut Frame, app: &App, media_cache: &mut MediaCache) {
     let constraints = if app.show_help {
         vec![
             Constraint::Length(3),
@@ -29,8 +31,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
         .constraints(constraints)
         .split(frame.area());
 
-    render_header(frame, app, chunks[0]);
-    render_main(frame, app, chunks[1]);
+    render_header(frame, app, media_cache, chunks[0]);
+    render_main(frame, app, media_cache, chunks[1]);
 
     if app.show_help {
         render_help_bar(frame, chunks[2]);
@@ -44,8 +46,13 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
 }
 
-fn render_header(frame: &mut Frame, app: &App, area: Rect) {
+fn render_header(frame: &mut Frame, app: &App, media_cache: &MediaCache, area: Rect) {
     let loading_badge = if app.loading { "  [loading...]" } else { "" };
+    let img_badge = if media_cache.is_enabled() {
+        format!("  •  img: {}", media_cache.protocol_name())
+    } else {
+        String::new()
+    };
     let title = Line::from(vec![
         Span::styled(
             " xui ",
@@ -55,7 +62,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!(
-            "  Home Feed  •  profile: {}{loading_badge}",
+            "  Home Feed  •  profile: {}{img_badge}{loading_badge}",
             app.profile
         )),
     ]);
@@ -63,14 +70,14 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(header, area);
 }
 
-fn render_main(frame: &mut Frame, app: &App, area: Rect) {
+fn render_main(frame: &mut Frame, app: &App, media_cache: &mut MediaCache, area: Rect) {
     let panes = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+        .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
         .split(area);
 
     render_feed_list(frame, app, panes[0]);
-    render_detail_pane(frame, app, panes[1]);
+    render_detail_pane(frame, app, media_cache, panes[1]);
 }
 
 fn render_feed_list(frame: &mut Frame, app: &App, area: Rect) {
@@ -122,50 +129,86 @@ fn render_feed_list(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-fn render_detail_pane(frame: &mut Frame, app: &App, area: Rect) {
-    let content = if let Some(post) = app.selected_post() {
-        let liked_mark = if post.liked { "♥" } else { "♡" };
-        let repost_mark = if post.reposted { "↻*" } else { "↻" };
-        let timestamp = post.created_at.as_deref().unwrap_or("unknown time");
-        let author_name = format_display_text(&post.author.name, app.enable_bidi);
-        let mut lines = vec![
-            Line::from(vec![
-                Span::styled(
-                    author_name,
-                    Style::default().add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(format!("  @{}", post.author.username)),
-            ]),
-            Line::from(Span::styled(
-                format!("id:{}  •  {}", post.id, timestamp),
-                Style::default().fg(Color::DarkGray),
-            )),
-            Line::from(""),
-        ];
-        for body_line in format_display_text(&post.text, app.enable_bidi).lines() {
-            lines.push(Line::from(body_line.to_string()));
-        }
-        if !post.media.is_empty() {
-            lines.push(Line::from(""));
+fn render_detail_pane(frame: &mut Frame, app: &App, media_cache: &mut MediaCache, area: Rect) {
+    let block = Block::default().title(" Preview ").borders(Borders::ALL);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let Some(post) = app.selected_post() else {
+        frame.render_widget(Paragraph::new("Select a post to preview details."), inner);
+        return;
+    };
+
+    let thumb_url = if media_cache.is_enabled() {
+        post.media
+            .iter()
+            .find_map(|m| m.thumbnail_url().map(str::to_string))
+    } else {
+        None
+    };
+
+    if let Some(ref url) = thumb_url {
+        media_cache.request(url);
+    }
+
+    let has_cached_image = thumb_url
+        .as_deref()
+        .is_some_and(|u| media_cache.get_mut(u).is_some());
+
+    let (text_area, img_area) = if has_cached_image && inner.height >= 12 {
+        let split = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(6), Constraint::Percentage(55)])
+            .split(inner);
+        (split[0], Some(split[1]))
+    } else {
+        (inner, None)
+    };
+
+    let liked_mark = if post.liked { "♥" } else { "♡" };
+    let repost_mark = if post.reposted { "↻*" } else { "↻" };
+    let timestamp = post.created_at.as_deref().unwrap_or("unknown time");
+    let author_name = format_display_text(&post.author.name, app.enable_bidi);
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                author_name,
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!("  @{}", post.author.username)),
+        ]),
+        Line::from(Span::styled(
+            format!("id:{}  •  {}", post.id, timestamp),
+            Style::default().fg(Color::DarkGray),
+        )),
+        Line::from(""),
+    ];
+    for body_line in format_display_text(&post.text, app.enable_bidi).lines() {
+        lines.push(Line::from(body_line.to_string()));
+    }
+    if !post.media.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Media (press o to open):",
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
+        )));
+        for m in &post.media {
             lines.push(Line::from(Span::styled(
-                "Media (press o to open):",
-                Style::default()
-                    .fg(Color::Magenta)
-                    .add_modifier(Modifier::BOLD),
+                format!("  {}", media_item_label(m)),
+                Style::default().fg(Color::Magenta),
             )));
-            for m in &post.media {
-                lines.push(Line::from(Span::styled(
-                    format!("  {}", media_item_label(m)),
-                    Style::default().fg(Color::Magenta),
-                )));
-                if let Some(alt) = &m.alt_text {
-                    if !alt.trim().is_empty() {
-                        lines.push(Line::from(Span::styled(
-                            format!("    alt: {}", format_display_text(alt, app.enable_bidi)),
-                            Style::default().fg(Color::DarkGray),
-                        )));
-                    }
+            if let Some(alt) = &m.alt_text {
+                if !alt.trim().is_empty() {
+                    lines.push(Line::from(Span::styled(
+                        format!("    alt: {}", format_display_text(alt, app.enable_bidi)),
+                        Style::default().fg(Color::DarkGray),
+                    )));
                 }
+            }
+            if img_area.is_none() {
                 if let Some(url) = m.best_url() {
                     lines.push(Line::from(Span::styled(
                         format!("    {url}"),
@@ -174,23 +217,40 @@ fn render_detail_pane(frame: &mut Frame, app: &App, area: Rect) {
                 }
             }
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from(vec![Span::styled(
-            format!(
-                "{liked_mark} {}   {repost_mark} {}   ↩ {}",
-                post.like_count, post.repost_count, post.reply_count
-            ),
-            Style::default().fg(Color::Yellow),
-        )]));
-        lines
-    } else {
-        vec![Line::from("Select a post to preview details.")]
-    };
+        if img_area.is_none() {
+            if let Some(ref url) = thumb_url {
+                if media_cache.is_loading(url) {
+                    lines.push(Line::from(Span::styled(
+                        "  [loading inline preview...]",
+                        Style::default().fg(Color::Yellow),
+                    )));
+                } else if media_cache.is_failed(url) {
+                    lines.push(Line::from(Span::styled(
+                        "  [preview unavailable — press o to open]",
+                        Style::default().fg(Color::DarkGray),
+                    )));
+                }
+            }
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![Span::styled(
+        format!(
+            "{liked_mark} {}   {repost_mark} {}   ↩ {}",
+            post.like_count, post.repost_count, post.reply_count
+        ),
+        Style::default().fg(Color::Yellow),
+    )]));
 
-    let detail = Paragraph::new(content)
-        .wrap(Wrap { trim: false })
-        .block(Block::default().title(" Preview ").borders(Borders::ALL));
-    frame.render_widget(detail, area);
+    let detail = Paragraph::new(lines).wrap(Wrap { trim: false });
+    frame.render_widget(detail, text_area);
+
+    if let (Some(img_rect), Some(ref url)) = (img_area, thumb_url) {
+        if let Some(proto) = media_cache.get_mut(url) {
+            let image_widget = StatefulImage::default();
+            frame.render_stateful_widget(image_widget, img_rect, proto);
+        }
+    }
 }
 
 fn render_help_bar(frame: &mut Frame, area: Rect) {

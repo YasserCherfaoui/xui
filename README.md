@@ -2,7 +2,7 @@
 
 A fast, low-footprint, cross-platform (macOS, Linux, Windows) **Rust** terminal client for **X (Twitter)** that works in **both** modes from a single binary:
 
-- **TUI mode:** Run `xui` with no arguments for an interactive full-screen terminal UI (`ratatui` + `crossterm`).
+- **TUI mode:** Run `xui` with no arguments for an interactive full-screen terminal UI (`ratatui` + `crossterm`), including inline photo/video thumbnail previews via `ratatui-image` (auto-detects **Kitty / iTerm2** on Warp, with half-block fallback).
 - **CLI mode:** Run `xui <command>` for fast, scriptable operations directly in the terminal.
 
 Uses the **official X API v2** with **Bring-Your-Own-Keys (BYOK)** stored exclusively in the **OS Keychain** (`keyring` v3). All API calls live behind the `XProvider` trait (`src/provider/`).

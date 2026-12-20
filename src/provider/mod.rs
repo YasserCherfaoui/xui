@@ -46,6 +46,17 @@ impl MediaAttachment {
     pub fn best_url(&self) -> Option<&str> {
         self.url.as_deref().or(self.preview_image_url.as_deref())
     }
+
+    /// Returns the best static image URL for inline thumbnail previews
+    /// (`preview_image_url` for videos/GIFs, `url` for photos).
+    pub fn thumbnail_url(&self) -> Option<&str> {
+        match self.kind {
+            MediaKind::Photo => self.url.as_deref().or(self.preview_image_url.as_deref()),
+            MediaKind::Video | MediaKind::AnimatedGif | MediaKind::Unknown => {
+                self.preview_image_url.as_deref().or(self.url.as_deref())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

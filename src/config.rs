@@ -13,6 +13,8 @@ pub struct Config {
     pub default_limit: usize,
     #[serde(default = "default_bidi")]
     pub bidi: bool,
+    #[serde(default = "default_inline_images")]
+    pub inline_images: bool,
 }
 
 fn default_profile() -> String {
@@ -27,12 +29,17 @@ fn default_bidi() -> bool {
     true
 }
 
+fn default_inline_images() -> bool {
+    true
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             active_profile: default_profile(),
             default_limit: default_feed_limit(),
             bidi: default_bidi(),
+            inline_images: default_inline_images(),
         }
     }
 }
@@ -104,6 +111,7 @@ mod tests {
             active_profile: "work".to_string(),
             default_limit: 42,
             bidi: false,
+            inline_images: false,
         };
         original.save_to(&path).expect("save config");
 
