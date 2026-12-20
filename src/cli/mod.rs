@@ -73,12 +73,24 @@ pub enum Commands {
 
 #[derive(Debug, Subcommand)]
 pub enum AuthCommands {
-    /// Store X API credentials in the OS Keychain
+    /// Store X API credentials in the OS Keychain (use --oauth for interactive browser login)
     Login {
-        /// OAuth 2.0 user access token (prompted interactively if omitted)
+        /// Run interactive OAuth 2.0 PKCE browser flow and store refresh token automatically
+        #[arg(long)]
+        oauth: bool,
+        /// OAuth 2.0 Client ID (used with --oauth; prompted interactively if omitted)
+        #[arg(long)]
+        client_id: Option<String>,
+        /// Optional OAuth 2.0 Client Secret (for confidential Web/Automated apps)
+        #[arg(long)]
+        client_secret: Option<String>,
+        /// Callback / Redirect URI registered in console.x.com
+        #[arg(long, default_value = crate::oauth::DEFAULT_REDIRECT_URI)]
+        redirect_uri: String,
+        /// OAuth 2.0 user access token for manual login (prompted interactively if omitted)
         #[arg(long)]
         access_token: Option<String>,
-        /// Numeric X user ID (prompted interactively if omitted)
+        /// Numeric X user ID for manual login (prompted interactively if omitted)
         #[arg(long)]
         user_id: Option<String>,
         /// Optional app-only bearer token
@@ -118,6 +130,22 @@ mod tests {
             Some(Commands::Auth {
                 action: AuthCommands::Login { .. }
             })
+        ));
+
+        let oauth = Cli::try_parse_from([
+            "xui",
+            "auth",
+            "login",
+            "--oauth",
+            "--client-id",
+            "cid123",
+        ])
+        .expect("parse auth login --oauth");
+        assert!(matches!(
+            oauth.command,
+            Some(Commands::Auth {
+                action: AuthCommands::Login { oauth: true, client_id: Some(cid), .. }
+            }) if cid == "cid123"
         ));
 
         let status = Cli::try_parse_from(["xui", "auth", "status"]).expect("parse auth status");

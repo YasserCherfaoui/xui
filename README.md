@@ -14,11 +14,15 @@ Documentation, specs, ADRs, and task packages live in **[`xui-docs`](https://git
 ### 1. Authenticate (OS Keychain)
 
 ```bash
-xui auth login
+# Recommended: interactive OAuth 2.0 PKCE browser login with auto-refresh
+xui auth login --oauth
 xui auth status
+
+# Or manual token entry
+xui auth login --access-token "<TOKEN>" --user-id "<USER_ID>"
 ```
 
-Credentials are stored in your OS Keychain under `xui:<profile>:<key>` — never in plain-text files.
+With `--oauth`, `xui` starts a local callback listener (`http://127.0.0.1:8080/callback` by default), opens your browser to authorize on X, exchanges the code automatically, fetches your numeric user ID via `/2/users/me`, and saves both your access and refresh tokens in the OS Keychain under `xui:<profile>:<key>` (never in plain-text files). Expired access tokens are renewed automatically on subsequent commands.
 
 ### 2. Launch Interactive TUI
 
